@@ -65,6 +65,10 @@ body {
   display: none;
 }
 
+.screen-menu {
+  transform: translateY(-4vh);
+}
+
 .game-title {
   margin: 0;
   font-size: clamp(3.5rem, 11vw, 7rem);

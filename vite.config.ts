@@ -7,6 +7,9 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,jpg}'],
+      },
       manifest: {
         name: 'Roul',
         short_name: 'Roul',
