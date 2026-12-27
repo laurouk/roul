@@ -167,7 +167,7 @@ function bootstrap(): void {
       editorOverlay?.render({
         showColliders,
         editMode,
-        selected: levelEditor?.getSelected() ?? null,
+        selectedIndex: levelEditor?.getSelectedIndex() ?? null,
         activeHandle: levelEditor?.getActiveHandle() ?? null,
         level: levelScene.getLevelData(),
         player: levelScene.getPlayerState(),

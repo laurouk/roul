@@ -1,12 +1,8 @@
 import type { CameraRig, ScreenPoint } from '../game/CameraRig';
 import { PLAYER_HEIGHT, PLAYER_WIDTH, type PlayerState } from '../game/PlayerPhysics';
 import { getRectCenter, getRectCorners, type Rect2D } from '../game/rectGeometry';
+import { getSolidRect, getVisualRect, isSolidBlock } from '../levels/blockCatalog';
 import type { LevelData } from '../levels/levelTypes';
-
-export interface SelectedBlockRef {
-  kind: 'block' | 'decor';
-  index: number;
-}
 
 export type ActiveHandleKind = 'move' | 'rotate-scale' | null;
 
@@ -72,7 +68,7 @@ export function computeBlockHandles(
 export interface OverlayRenderOptions {
   showColliders: boolean;
   editMode: boolean;
-  selected: SelectedBlockRef | null;
+  selectedIndex: number | null;
   activeHandle: ActiveHandleKind;
   level: LevelData;
   player: Readonly<PlayerState>;
@@ -118,7 +114,8 @@ export class EditorOverlayCanvas {
 
     ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
 
-    const { showColliders, editMode, selected, activeHandle, level, player, cameraRig } = options;
+    const { showColliders, editMode, selectedIndex, activeHandle, level, player, cameraRig } =
+      options;
     if (!showColliders && !editMode) {
       return;
     }
@@ -127,11 +124,14 @@ export class EditorOverlayCanvas {
     const h = this.cssHeight;
 
     if (showColliders) {
-      // Solid midground blocks — blue semi-transparent fill + fixed 2px outline
-      for (const block of level.blocks) {
+      // Strictly inner solid contours for midground blocks (excluding visual overhang)
+      for (const item of level.items) {
+        if (!isSolidBlock(item)) {
+          continue;
+        }
         drawProjectedRect(
           ctx,
-          block,
+          getSolidRect(item),
           0,
           cameraRig,
           w,
@@ -162,21 +162,24 @@ export class EditorOverlayCanvas {
       );
     }
 
-    if (editMode && selected) {
-      const target =
-        selected.kind === 'block'
-          ? { rect: level.blocks[selected.index], z: 0 }
-          : (() => {
-              const decor = level.decor[selected.index];
-              return decor ? { rect: decor, z: decor.z } : null;
-            })();
+    if (editMode && selectedIndex !== null) {
+      const item = level.items[selectedIndex];
+      if (item) {
+        const z = isSolidBlock(item) ? 0 : item.z;
+        const solidRect = getSolidRect(item);
+        const visualRect = getVisualRect(item);
 
-      if (target?.rect) {
-        // White halo beneath amber selection border for high contrast on light or dark planes
-        drawProjectedRect(ctx, target.rect, target.z, cameraRig, w, h, null, 'rgba(255, 255, 255, 0.9)', 4);
-        drawProjectedRect(ctx, target.rect, target.z, cameraRig, w, h, null, '#f59e0b', 2);
+        // Faint dashed outline showing the outer overhang boundary
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        drawProjectedRect(ctx, visualRect, z, cameraRig, w, h, null, 'rgba(217, 119, 6, 0.65)', 1);
+        ctx.restore();
 
-        const handles = computeBlockHandles(target.rect, target.z, cameraRig, w, h);
+        // Crisp amber selection outline around the solid inner rect (white halo for readability)
+        drawProjectedRect(ctx, solidRect, z, cameraRig, w, h, null, 'rgba(255, 255, 255, 0.9)', 4);
+        drawProjectedRect(ctx, solidRect, z, cameraRig, w, h, null, '#f59e0b', 2);
+
+        const handles = computeBlockHandles(solidRect, z, cameraRig, w, h);
         if (handles.visible) {
           drawStem(ctx, handles.stemStartPx, handles.rotHandlePx);
           drawMoveHandle(ctx, handles.centerPx, activeHandle === 'move');

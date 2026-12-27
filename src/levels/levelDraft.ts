@@ -1,4 +1,5 @@
-import type { BlockDef, DecorDef, LevelData } from './levelTypes';
+import { isBlockTypeId } from './blockCatalog';
+import type { LevelData, PlacedBlock } from './levelTypes';
 
 const DRAFT_KEY_PREFIX = 'roul:level-draft:';
 
@@ -12,8 +13,7 @@ export function cloneLevelData(level: LevelData): LevelData {
     camera: { ...level.camera },
     bounds: { ...level.bounds },
     spawn: { ...level.spawn },
-    blocks: level.blocks.map((b) => ({ ...b })),
-    decor: level.decor.map((d) => ({ ...d })),
+    items: level.items.map((item) => ({ ...item })),
   };
 }
 
@@ -64,36 +64,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isValidBlock(item: unknown): item is BlockDef {
+function isValidItem(item: unknown): item is PlacedBlock {
   if (!isRecord(item)) {
     return false;
   }
   return (
+    isBlockTypeId(item.type) &&
     isFiniteNumber(item.x) &&
     isFiniteNumber(item.y) &&
-    isFiniteNumber(item.width) &&
-    item.width > 0 &&
-    isFiniteNumber(item.height) &&
-    item.height > 0 &&
+    isFiniteNumber(item.z) &&
+    (item.scale === undefined || (isFiniteNumber(item.scale) && item.scale > 0)) &&
     isOptionalFiniteNumber(item.rotation) &&
     (item.color === undefined || typeof item.color === 'string')
-  );
-}
-
-function isValidDecor(item: unknown): item is DecorDef {
-  if (!isRecord(item)) {
-    return false;
-  }
-  return (
-    isFiniteNumber(item.x) &&
-    isFiniteNumber(item.y) &&
-    isFiniteNumber(item.width) &&
-    item.width > 0 &&
-    isFiniteNumber(item.height) &&
-    item.height > 0 &&
-    isFiniteNumber(item.z) &&
-    typeof item.color === 'string' &&
-    isOptionalFiniteNumber(item.rotation)
   );
 }
 
@@ -104,10 +86,7 @@ function validateLevelDraft(parsed: unknown, baseLevel: LevelData): LevelData | 
   if (parsed.version !== baseLevel.version || parsed.id !== baseLevel.id) {
     return null;
   }
-  if (!Array.isArray(parsed.blocks) || !Array.isArray(parsed.decor)) {
-    return null;
-  }
-  if (!parsed.blocks.every(isValidBlock) || !parsed.decor.every(isValidDecor)) {
+  if (!Array.isArray(parsed.items) || !parsed.items.every(isValidItem)) {
     return null;
   }
 
@@ -118,13 +97,12 @@ function validateLevelDraft(parsed: unknown, baseLevel: LevelData): LevelData | 
       typeof parsed.backgroundColor === 'string'
         ? parsed.backgroundColor
         : baseLevel.backgroundColor,
-    defaultBlockColor:
-      typeof parsed.defaultBlockColor === 'string'
-        ? parsed.defaultBlockColor
-        : baseLevel.defaultBlockColor,
-    camera: isRecord(parsed.camera) && isFiniteNumber(parsed.camera.fov) && isFiniteNumber(parsed.camera.distance)
-      ? { fov: parsed.camera.fov, distance: parsed.camera.distance }
-      : { ...baseLevel.camera },
+    camera:
+      isRecord(parsed.camera) &&
+      isFiniteNumber(parsed.camera.fov) &&
+      isFiniteNumber(parsed.camera.distance)
+        ? { fov: parsed.camera.fov, distance: parsed.camera.distance }
+        : { ...baseLevel.camera },
     bounds:
       isRecord(parsed.bounds) &&
       isFiniteNumber(parsed.bounds.minX) &&
@@ -142,7 +120,6 @@ function validateLevelDraft(parsed: unknown, baseLevel: LevelData): LevelData | 
       isRecord(parsed.spawn) && isFiniteNumber(parsed.spawn.x) && isFiniteNumber(parsed.spawn.y)
         ? { x: parsed.spawn.x, y: parsed.spawn.y }
         : { ...baseLevel.spawn },
-    blocks: parsed.blocks.map((b) => ({ ...b })),
-    decor: parsed.decor.map((d) => ({ ...d })),
+    items: parsed.items.map((item) => ({ ...item })),
   };
 }

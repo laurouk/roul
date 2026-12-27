@@ -1,6 +1,5 @@
-import type { BlockDef } from '../levels/levelTypes';
 import type { InputState } from './InputController';
-import { getRectWorldAABB } from './rectGeometry';
+import { getRectWorldAABB, type Rect2D } from './rectGeometry';
 
 export const PLAYER_WIDTH = 0.65;
 export const PLAYER_HEIGHT = 1.8;
@@ -88,7 +87,7 @@ export class PlayerPhysics {
     this.state.jumpBufferTimer = 0;
   }
 
-  step(dt: number, input: InputState, blocks: readonly BlockDef[]): void {
+  step(dt: number, input: InputState, blocks: readonly Rect2D[]): void {
     if (dt <= 0) {
       return;
     }
@@ -109,7 +108,7 @@ export class PlayerPhysics {
     }
   }
 
-  private integrateStep(dt: number, input: InputState, blocks: readonly BlockDef[]): void {
+  private integrateStep(dt: number, input: InputState, blocks: readonly Rect2D[]): void {
     const s = this.state;
     const wasGrounded = s.grounded;
     const prevGroundNX = s.groundNormalX;
@@ -268,7 +267,7 @@ function testHeroVsBlockSAT(
   heroCY: number,
   heroHW: number,
   heroHH: number,
-  block: BlockDef,
+  block: Rect2D,
 ): SatContact | null {
   const blockHW = block.width * 0.5;
   const blockHH = block.height * 0.5;

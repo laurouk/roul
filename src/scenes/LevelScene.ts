@@ -1,13 +1,26 @@
 import * as THREE from 'three';
-import type { LevelData } from '../levels/levelTypes';
+import {
+  BLOCK_CATALOG,
+  getDefaultBlockColor,
+  getSolidRect,
+  isSolidBlock,
+} from '../levels/blockCatalog';
+import type { LevelData, PlacedBlock } from '../levels/levelTypes';
 import { CameraRig } from '../game/CameraRig';
 import type { InputState } from '../game/InputController';
 import { PLAYER_HEIGHT, PLAYER_WIDTH, PlayerPhysics, type PlayerState } from '../game/PlayerPhysics';
+import type { Rect2D } from '../game/rectGeometry';
 
 const HERO_FILL_COLOR = '#1c2026';
 const HERO_OUTLINE_COLOR = '#f5f7fa';
 const HERO_OUTLINE_PAD = 0.07;
-const HERO_Z = 0.05;
+const HERO_Z = 0.01;
+const OVERHANG_OPACITY = 0.42;
+
+interface ItemVisualEntry {
+  core: THREE.Mesh;
+  overhang: THREE.Mesh;
+}
 
 export class LevelScene {
   readonly scene: THREE.Scene;
@@ -19,9 +32,12 @@ export class LevelScene {
   private readonly heroGroup: THREE.Group;
 
   private readonly unitPlaneGeometry: THREE.PlaneGeometry;
-  private readonly rectMaterials = new Map<string, THREE.MeshBasicMaterial>();
-  private readonly blockMeshes: THREE.Mesh[] = [];
-  private readonly decorMeshes: THREE.Mesh[] = [];
+  private readonly coreMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly overhangMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly itemEntries: ItemVisualEntry[] = [];
+  private solidRects: Rect2D[] = [];
+  private solidIndexByItem = new Map<number, number>();
+
   private readonly heroGeometries: THREE.BufferGeometry[] = [];
   private readonly heroMaterials: THREE.Material[] = [];
 
@@ -35,7 +51,7 @@ export class LevelScene {
     this.camera = this.cameraRig.camera;
 
     this.unitPlaneGeometry = new THREE.PlaneGeometry(1, 1);
-    this.buildRectMeshes();
+    this.buildItems();
 
     this.heroGroup = this.buildHero();
     this.scene.add(this.heroGroup);
@@ -57,33 +73,31 @@ export class LevelScene {
   }
 
   update(dt: number, input: InputState): void {
-    this.physics.step(dt, input, this.level.blocks);
+    this.physics.step(dt, input, this.solidRects);
     this.syncHeroVisual();
     this.cameraRig.update(dt, this.physics.state);
   }
 
-  syncRectMesh(kind: 'block' | 'decor', index: number): void {
-    if (kind === 'block') {
-      const def = this.level.blocks[index];
-      const mesh = this.blockMeshes[index];
-      if (def && mesh) {
-        applyRectTransform(mesh, def.x, def.y, def.width, def.height, 0, def.rotation ?? 0);
-      }
+  syncItemVisual(index: number): void {
+    const item = this.level.items[index];
+    const entry = this.itemEntries[index];
+    if (!item || !entry) {
       return;
     }
 
-    const def = this.level.decor[index];
-    const mesh = this.decorMeshes[index];
-    if (def && mesh) {
-      applyRectTransform(mesh, def.x, def.y, def.width, def.height, def.z, def.rotation ?? 0);
+    applyItemTransform(entry, item);
+
+    const solidIdx = this.solidIndexByItem.get(index);
+    if (solidIdx !== undefined) {
+      this.solidRects[solidIdx] = getSolidRect(item);
     }
   }
 
   replaceLevel(nextLevel: LevelData, resetPlayer: boolean): void {
-    this.clearRectMeshes();
+    this.clearItems();
     this.level = nextLevel;
     this.scene.background = new THREE.Color(nextLevel.backgroundColor);
-    this.buildRectMeshes();
+    this.buildItems();
 
     if (resetPlayer) {
       this.reset();
@@ -101,12 +115,18 @@ export class LevelScene {
   }
 
   dispose(): void {
-    this.clearRectMeshes();
+    this.clearItems();
     this.unitPlaneGeometry.dispose();
-    for (const mat of this.rectMaterials.values()) {
+
+    for (const mat of this.coreMaterials.values()) {
       mat.dispose();
     }
-    this.rectMaterials.clear();
+    this.coreMaterials.clear();
+
+    for (const mat of this.overhangMaterials.values()) {
+      mat.dispose();
+    }
+    this.overhangMaterials.clear();
 
     for (const geometry of this.heroGeometries) {
       geometry.dispose();
@@ -118,41 +138,68 @@ export class LevelScene {
     this.heroMaterials.length = 0;
   }
 
-  private getRectMaterial(color: string): THREE.MeshBasicMaterial {
-    let mat = this.rectMaterials.get(color);
+  private getCoreMaterial(color: string): THREE.MeshBasicMaterial {
+    let mat = this.coreMaterials.get(color);
     if (!mat) {
       mat = new THREE.MeshBasicMaterial({ color });
-      this.rectMaterials.set(color, mat);
+      this.coreMaterials.set(color, mat);
     }
     return mat;
   }
 
-  private buildRectMeshes(): void {
-    for (const item of this.level.decor) {
-      const mesh = new THREE.Mesh(this.unitPlaneGeometry, this.getRectMaterial(item.color));
-      applyRectTransform(mesh, item.x, item.y, item.width, item.height, item.z, item.rotation ?? 0);
-      this.decorMeshes.push(mesh);
-      this.scene.add(mesh);
+  private getOverhangMaterial(color: string): THREE.MeshBasicMaterial {
+    let mat = this.overhangMaterials.get(color);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: OVERHANG_OPACITY,
+        depthWrite: false,
+      });
+      this.overhangMaterials.set(color, mat);
     }
+    return mat;
+  }
 
-    for (const block of this.level.blocks) {
-      const color = block.color ?? this.level.defaultBlockColor;
-      const mesh = new THREE.Mesh(this.unitPlaneGeometry, this.getRectMaterial(color));
-      applyRectTransform(mesh, block.x, block.y, block.width, block.height, 0, block.rotation ?? 0);
-      this.blockMeshes.push(mesh);
-      this.scene.add(mesh);
+  private buildItems(): void {
+    this.solidRects = [];
+    this.solidIndexByItem.clear();
+
+    for (let i = 0; i < this.level.items.length; i++) {
+      const item = this.level.items[i];
+      const color = item.color ?? getDefaultBlockColor(item.z);
+
+      const core = new THREE.Mesh(this.unitPlaneGeometry, this.getCoreMaterial(color));
+      const overhang = new THREE.Mesh(this.unitPlaneGeometry, this.getOverhangMaterial(color));
+
+      if (isSolidBlock(item)) {
+        // Midground overhang renders in front of hero so feet/sides immerse into it.
+        core.renderOrder = 5;
+        overhang.renderOrder = 20;
+        this.solidIndexByItem.set(i, this.solidRects.length);
+        this.solidRects.push(getSolidRect(item));
+      } else if (item.z < 0) {
+        core.renderOrder = 1;
+        overhang.renderOrder = 2;
+      } else {
+        core.renderOrder = 30;
+        overhang.renderOrder = 31;
+      }
+
+      const entry: ItemVisualEntry = { core, overhang };
+      applyItemTransform(entry, item);
+      this.itemEntries.push(entry);
+      this.scene.add(core, overhang);
     }
   }
 
-  private clearRectMeshes(): void {
-    for (const mesh of this.decorMeshes) {
-      this.scene.remove(mesh);
+  private clearItems(): void {
+    for (const entry of this.itemEntries) {
+      this.scene.remove(entry.core, entry.overhang);
     }
-    for (const mesh of this.blockMeshes) {
-      this.scene.remove(mesh);
-    }
-    this.decorMeshes.length = 0;
-    this.blockMeshes.length = 0;
+    this.itemEntries.length = 0;
+    this.solidRects = [];
+    this.solidIndexByItem.clear();
   }
 
   private buildHero(): THREE.Group {
@@ -164,12 +211,14 @@ export class LevelScene {
     );
     const outlineMaterial = new THREE.MeshBasicMaterial({ color: HERO_OUTLINE_COLOR });
     const outlineMesh = new THREE.Mesh(outlineGeometry, outlineMaterial);
-    outlineMesh.position.set(0, PLAYER_HEIGHT * 0.5, -0.005);
+    outlineMesh.position.set(0, PLAYER_HEIGHT * 0.5, -0.002);
+    outlineMesh.renderOrder = 10;
 
     const fillGeometry = new THREE.PlaneGeometry(PLAYER_WIDTH, PLAYER_HEIGHT);
     const fillMaterial = new THREE.MeshBasicMaterial({ color: HERO_FILL_COLOR });
     const fillMesh = new THREE.Mesh(fillGeometry, fillMaterial);
     fillMesh.position.set(0, PLAYER_HEIGHT * 0.5, 0);
+    fillMesh.renderOrder = 10;
 
     this.heroGeometries.push(outlineGeometry, fillGeometry);
     this.heroMaterials.push(outlineMaterial, fillMaterial);
@@ -185,16 +234,25 @@ export class LevelScene {
   }
 }
 
-function applyRectTransform(
-  mesh: THREE.Mesh,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  z: number,
-  rotation: number,
-): void {
-  mesh.position.set(x + width * 0.5, y + height * 0.5, z);
-  mesh.scale.set(width, height, 1);
-  mesh.rotation.z = rotation;
+function applyItemTransform(entry: ItemVisualEntry, item: PlacedBlock): void {
+  const def = BLOCK_CATALOG[item.type];
+  const scale = item.scale ?? 1;
+  const rot = item.rotation ?? 0;
+
+  const coreW = def.width * scale;
+  const coreH = def.height * scale;
+  const visW = (def.width + def.overhang * 2) * scale;
+  const visH = (def.height + def.overhang * 2) * scale;
+
+  const isMid = isSolidBlock(item);
+  const coreZ = isMid ? 0 : item.z;
+  const overhangZ = isMid ? 0.02 : item.z + 0.01;
+
+  entry.core.position.set(item.x, item.y, coreZ);
+  entry.core.scale.set(coreW, coreH, 1);
+  entry.core.rotation.z = rot;
+
+  entry.overhang.position.set(item.x, item.y, overhangZ);
+  entry.overhang.scale.set(visW, visH, 1);
+  entry.overhang.rotation.z = rot;
 }

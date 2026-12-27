@@ -1,16 +1,13 @@
-import { getRectCenter, pointInRect, snapAngle, type Rect2D } from './rectGeometry';
+import { getSolidRect, getVisualRect, isSolidBlock } from '../levels/blockCatalog';
 import type { LevelScene } from '../scenes/LevelScene';
-import {
-  computeBlockHandles,
-  type ActiveHandleKind,
-  type SelectedBlockRef,
-} from '../ui/EditorOverlayCanvas';
+import { computeBlockHandles, type ActiveHandleKind } from '../ui/EditorOverlayCanvas';
+import { pointInRect, snapAngle } from './rectGeometry';
 
 const HANDLE_HIT_RADIUS_PX = 26;
 const PAN_THRESHOLD_PX = 7;
 const CYCLE_TAP_RADIUS_PX = 14;
-const MIN_RECT_SIZE = 0.25;
-const MAX_RECT_SIZE = 60;
+const MIN_SCALE = 0.25;
+const MAX_SCALE = 8.0;
 const WHEEL_ZOOM_SENSITIVITY = 0.0014;
 const SNAP_THRESHOLD_DEG = 3;
 
@@ -28,7 +25,7 @@ interface PinchState {
 interface MoveDragState {
   mode: 'move';
   pointerId: number;
-  ref: SelectedBlockRef;
+  index: number;
   z: number;
   offsetX: number;
   offsetY: number;
@@ -38,12 +35,11 @@ interface MoveDragState {
 interface RotateScaleDragState {
   mode: 'rotate-scale';
   pointerId: number;
-  ref: SelectedBlockRef;
+  index: number;
   z: number;
   startCX: number;
   startCY: number;
-  startWidth: number;
-  startHeight: number;
+  startScale: number;
   startRotation: number;
   startAngle: number;
   startDist: number;
@@ -80,7 +76,7 @@ export class LevelEditor {
   private readonly onDraftChange: () => void;
 
   private enabled = false;
-  private selected: SelectedBlockRef | null = null;
+  private selectedIndex: number | null = null;
   private drag: DragState = { mode: 'none' };
 
   private readonly pointers = new Map<number, PointerPos>();
@@ -111,13 +107,13 @@ export class LevelEditor {
       this.drag = { mode: 'none' };
       this.pointers.clear();
       this.prevPinch = null;
-      this.selected = null;
+      this.selectedIndex = null;
       this.lastTap = null;
     }
   }
 
-  getSelected(): SelectedBlockRef | null {
-    return this.selected;
+  getSelectedIndex(): number | null {
+    return this.selectedIndex;
   }
 
   getActiveHandle(): ActiveHandleKind {
@@ -127,7 +123,7 @@ export class LevelEditor {
   }
 
   clearSelection(): void {
-    this.selected = null;
+    this.selectedIndex = null;
     this.lastTap = null;
     this.finishActiveDragIfChanged();
     this.drag = { mode: 'none' };
@@ -143,7 +139,12 @@ export class LevelEditor {
     window.removeEventListener('blur', this.handleBlur);
   }
 
-  private getCanvasLocal(e: PointerEvent | WheelEvent): { x: number; y: number; w: number; h: number } {
+  private getCanvasLocal(e: PointerEvent | WheelEvent): {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } {
     const rect = this.canvas.getBoundingClientRect();
     return {
       x: e.clientX - rect.left,
@@ -151,16 +152,6 @@ export class LevelEditor {
       w: Math.max(1, rect.width),
       h: Math.max(1, rect.height),
     };
-  }
-
-  private getTarget(ref: SelectedBlockRef): { rect: Rect2D; z: number } | null {
-    const level = this.scene.getLevelData();
-    if (ref.kind === 'block') {
-      const rect = level.blocks[ref.index];
-      return rect ? { rect, z: 0 } : null;
-    }
-    const rect = level.decor[ref.index];
-    return rect ? { rect, z: rect.z } : null;
   }
 
   private finishActiveDragIfChanged(): void {
@@ -196,31 +187,30 @@ export class LevelEditor {
     }
 
     // Check selected block's handles first
-    if (this.selected) {
-      const target = this.getTarget(this.selected);
-      if (target) {
+    if (this.selectedIndex !== null) {
+      const item = this.scene.getLevelData().items[this.selectedIndex];
+      if (item) {
+        const z = isSolidBlock(item) ? 0 : item.z;
         const cameraRig = this.scene.getCameraRig();
-        const handles = computeBlockHandles(target.rect, target.z, cameraRig, w, h);
+        const handles = computeBlockHandles(getSolidRect(item), z, cameraRig, w, h);
         if (handles.visible) {
           const distMove = Math.hypot(x - handles.centerPx.x, y - handles.centerPx.y);
           const distRot = Math.hypot(x - handles.rotHandlePx.x, y - handles.rotHandlePx.y);
 
           if (distRot <= HANDLE_HIT_RADIUS_PX && distRot <= distMove) {
-            const worldPt = cameraRig.screenToWorldOnPlane(x, y, target.z, w, h);
+            const worldPt = cameraRig.screenToWorldOnPlane(x, y, z, w, h);
             if (worldPt) {
-              const { cx, cy } = getRectCenter(target.rect);
               this.drag = {
                 mode: 'rotate-scale',
                 pointerId: e.pointerId,
-                ref: this.selected,
-                z: target.z,
-                startCX: cx,
-                startCY: cy,
-                startWidth: target.rect.width,
-                startHeight: target.rect.height,
-                startRotation: target.rect.rotation ?? 0,
-                startAngle: Math.atan2(worldPt.y - cy, worldPt.x - cx),
-                startDist: Math.hypot(worldPt.x - cx, worldPt.y - cy),
+                index: this.selectedIndex,
+                z,
+                startCX: item.x,
+                startCY: item.y,
+                startScale: item.scale ?? 1,
+                startRotation: item.rotation ?? 0,
+                startAngle: Math.atan2(worldPt.y - item.y, worldPt.x - item.x),
+                startDist: Math.hypot(worldPt.x - item.x, worldPt.y - item.y),
                 changed: false,
               };
               return;
@@ -228,16 +218,15 @@ export class LevelEditor {
           }
 
           if (distMove <= HANDLE_HIT_RADIUS_PX) {
-            const worldPt = cameraRig.screenToWorldOnPlane(x, y, target.z, w, h);
+            const worldPt = cameraRig.screenToWorldOnPlane(x, y, z, w, h);
             if (worldPt) {
-              const { cx, cy } = getRectCenter(target.rect);
               this.drag = {
                 mode: 'move',
                 pointerId: e.pointerId,
-                ref: this.selected,
-                z: target.z,
-                offsetX: cx - worldPt.x,
-                offsetY: cy - worldPt.y,
+                index: this.selectedIndex,
+                z,
+                offsetX: item.x - worldPt.x,
+                offsetY: item.y - worldPt.y,
                 changed: false,
               };
               return;
@@ -295,45 +284,34 @@ export class LevelEditor {
     const cameraRig = this.scene.getCameraRig();
 
     if (this.drag.mode === 'move' && e.pointerId === this.drag.pointerId) {
-      const target = this.getTarget(this.drag.ref);
+      const item = this.scene.getLevelData().items[this.drag.index];
       const worldPt = cameraRig.screenToWorldOnPlane(x, y, this.drag.z, w, h);
-      if (target && worldPt) {
-        const nextCX = worldPt.x + this.drag.offsetX;
-        const nextCY = worldPt.y + this.drag.offsetY;
-        target.rect.x = nextCX - target.rect.width * 0.5;
-        target.rect.y = nextCY - target.rect.height * 0.5;
+      if (item && worldPt) {
+        item.x = worldPt.x + this.drag.offsetX;
+        item.y = worldPt.y + this.drag.offsetY;
         this.drag.changed = true;
-        this.scene.syncRectMesh(this.drag.ref.kind, this.drag.ref.index);
+        this.scene.syncItemVisual(this.drag.index);
       }
       return;
     }
 
     if (this.drag.mode === 'rotate-scale' && e.pointerId === this.drag.pointerId) {
-      const target = this.getTarget(this.drag.ref);
+      const item = this.scene.getLevelData().items[this.drag.index];
       const worldPt = cameraRig.screenToWorldOnPlane(x, y, this.drag.z, w, h);
-      if (target && worldPt) {
+      if (item && worldPt) {
         const dx = worldPt.x - this.drag.startCX;
         const dy = worldPt.y - this.drag.startCY;
         const curAngle = Math.atan2(dy, dx);
         const curDist = Math.hypot(dx, dy);
 
-        const rawScale = curDist / Math.max(this.drag.startDist, 0.15);
-        const minScale = MIN_RECT_SIZE / Math.min(this.drag.startWidth, this.drag.startHeight);
-        const maxScale = MAX_RECT_SIZE / Math.max(this.drag.startWidth, this.drag.startHeight);
-        const scale = Math.max(minScale, Math.min(maxScale, rawScale));
-
-        const nextW = this.drag.startWidth * scale;
-        const nextH = this.drag.startHeight * scale;
-        target.rect.width = nextW;
-        target.rect.height = nextH;
-        target.rect.x = this.drag.startCX - nextW * 0.5;
-        target.rect.y = this.drag.startCY - nextH * 0.5;
-        target.rect.rotation = snapAngle(
+        const nextScale = this.drag.startScale * (curDist / Math.max(this.drag.startDist, 0.15));
+        item.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, nextScale));
+        item.rotation = snapAngle(
           this.drag.startRotation + (curAngle - this.drag.startAngle),
           SNAP_THRESHOLD_DEG,
         );
         this.drag.changed = true;
-        this.scene.syncRectMesh(this.drag.ref.kind, this.drag.ref.index);
+        this.scene.syncItemVisual(this.drag.index);
       }
       return;
     }
@@ -437,30 +415,21 @@ export class LevelEditor {
   }
 
   private selectAtScreenPoint(sx: number, sy: number, width: number, height: number): void {
-    const level = this.scene.getLevelData();
+    const items = this.scene.getLevelData().items;
     const cameraRig = this.scene.getCameraRig();
 
-    const hits: Array<{ ref: SelectedBlockRef; z: number }> = [];
-
-    for (let i = 0; i < level.decor.length; i++) {
-      const d = level.decor[i];
-      const pt = cameraRig.screenToWorldOnPlane(sx, sy, d.z, width, height);
-      if (pt && pointInRect(pt.x, pt.y, d)) {
-        hits.push({ ref: { kind: 'decor', index: i }, z: d.z });
-      }
-    }
-
-    const midPt = cameraRig.screenToWorldOnPlane(sx, sy, 0, width, height);
-    if (midPt) {
-      for (let i = 0; i < level.blocks.length; i++) {
-        if (pointInRect(midPt.x, midPt.y, level.blocks[i])) {
-          hits.push({ ref: { kind: 'block', index: i }, z: 0 });
-        }
+    const hits: Array<{ index: number; z: number }> = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const z = isSolidBlock(item) ? 0 : item.z;
+      const pt = cameraRig.screenToWorldOnPlane(sx, sy, z, width, height);
+      if (pt && pointInRect(pt.x, pt.y, getVisualRect(item))) {
+        hits.push({ index: i, z });
       }
     }
 
     if (hits.length === 0) {
-      this.selected = null;
+      this.selectedIndex = null;
       this.lastTap = null;
       return;
     }
@@ -470,25 +439,23 @@ export class LevelEditor {
       if (a.z !== b.z) {
         return b.z - a.z;
       }
-      return b.ref.index - a.ref.index;
+      return b.index - a.index;
     });
 
     const isSameSpot =
       this.lastTap !== null &&
       Math.hypot(sx - this.lastTap.x, sy - this.lastTap.y) <= CYCLE_TAP_RADIUS_PX;
 
-    if (isSameSpot && this.selected) {
-      const currentIdx = hits.findIndex(
-        (h) => h.ref.kind === this.selected!.kind && h.ref.index === this.selected!.index,
-      );
+    if (isSameSpot && this.selectedIndex !== null) {
+      const currentIdx = hits.findIndex((h) => h.index === this.selectedIndex);
       if (currentIdx !== -1) {
-        this.selected = hits[(currentIdx + 1) % hits.length].ref;
+        this.selectedIndex = hits[(currentIdx + 1) % hits.length].index;
         this.lastTap = { x: sx, y: sy };
         return;
       }
     }
 
-    this.selected = hits[0].ref;
+    this.selectedIndex = hits[0].index;
     this.lastTap = { x: sx, y: sy };
   }
 }
