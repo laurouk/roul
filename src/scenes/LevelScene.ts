@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { LevelData } from '../levels/levelTypes';
 import { CameraRig } from '../game/CameraRig';
 import type { InputState } from '../game/InputController';
-import { PLAYER_HEIGHT, PLAYER_WIDTH, PlayerPhysics } from '../game/PlayerPhysics';
+import { PLAYER_HEIGHT, PLAYER_WIDTH, PlayerPhysics, type PlayerState } from '../game/PlayerPhysics';
 
 const HERO_FILL_COLOR = '#1c2026';
 const HERO_OUTLINE_COLOR = '#f5f7fa';
@@ -13,13 +13,17 @@ export class LevelScene {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
 
-  private readonly level: LevelData;
+  private level: LevelData;
   private readonly physics: PlayerPhysics;
   private readonly cameraRig: CameraRig;
   private readonly heroGroup: THREE.Group;
 
-  private readonly geometries: THREE.BufferGeometry[] = [];
-  private readonly materials: THREE.Material[] = [];
+  private readonly unitPlaneGeometry: THREE.PlaneGeometry;
+  private readonly rectMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly blockMeshes: THREE.Mesh[] = [];
+  private readonly decorMeshes: THREE.Mesh[] = [];
+  private readonly heroGeometries: THREE.BufferGeometry[] = [];
+  private readonly heroMaterials: THREE.Material[] = [];
 
   constructor(level: LevelData, width: number, height: number) {
     this.level = level;
@@ -30,7 +34,9 @@ export class LevelScene {
     this.cameraRig = new CameraRig(level.camera, level.bounds, width, height);
     this.camera = this.cameraRig.camera;
 
-    this.buildRectangles();
+    this.unitPlaneGeometry = new THREE.PlaneGeometry(1, 1);
+    this.buildRectMeshes();
+
     this.heroGroup = this.buildHero();
     this.scene.add(this.heroGroup);
 
@@ -38,10 +44,50 @@ export class LevelScene {
     this.cameraRig.snapTo(this.physics.state);
   }
 
+  getLevelData(): LevelData {
+    return this.level;
+  }
+
+  getPlayerState(): Readonly<PlayerState> {
+    return this.physics.state;
+  }
+
+  getCameraRig(): CameraRig {
+    return this.cameraRig;
+  }
+
   update(dt: number, input: InputState): void {
     this.physics.step(dt, input, this.level.blocks);
     this.syncHeroVisual();
     this.cameraRig.update(dt, this.physics.state);
+  }
+
+  syncRectMesh(kind: 'block' | 'decor', index: number): void {
+    if (kind === 'block') {
+      const def = this.level.blocks[index];
+      const mesh = this.blockMeshes[index];
+      if (def && mesh) {
+        applyRectTransform(mesh, def.x, def.y, def.width, def.height, 0, def.rotation ?? 0);
+      }
+      return;
+    }
+
+    const def = this.level.decor[index];
+    const mesh = this.decorMeshes[index];
+    if (def && mesh) {
+      applyRectTransform(mesh, def.x, def.y, def.width, def.height, def.z, def.rotation ?? 0);
+    }
+  }
+
+  replaceLevel(nextLevel: LevelData, resetPlayer: boolean): void {
+    this.clearRectMeshes();
+    this.level = nextLevel;
+    this.scene.background = new THREE.Color(nextLevel.backgroundColor);
+    this.buildRectMeshes();
+
+    if (resetPlayer) {
+      this.reset();
+    }
   }
 
   reset(): void {
@@ -55,52 +101,58 @@ export class LevelScene {
   }
 
   dispose(): void {
-    for (const geometry of this.geometries) {
+    this.clearRectMeshes();
+    this.unitPlaneGeometry.dispose();
+    for (const mat of this.rectMaterials.values()) {
+      mat.dispose();
+    }
+    this.rectMaterials.clear();
+
+    for (const geometry of this.heroGeometries) {
       geometry.dispose();
     }
-    for (const material of this.materials) {
+    for (const material of this.heroMaterials) {
       material.dispose();
     }
-    this.geometries.length = 0;
-    this.materials.length = 0;
+    this.heroGeometries.length = 0;
+    this.heroMaterials.length = 0;
   }
 
-  private buildRectangles(): void {
-    const materialCache = new Map<string, THREE.MeshBasicMaterial>();
-    const getMaterial = (color: string) => {
-      let mat = materialCache.get(color);
-      if (!mat) {
-        mat = new THREE.MeshBasicMaterial({ color });
-        materialCache.set(color, mat);
-        this.materials.push(mat);
-      }
-      return mat;
-    };
+  private getRectMaterial(color: string): THREE.MeshBasicMaterial {
+    let mat = this.rectMaterials.get(color);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color });
+      this.rectMaterials.set(color, mat);
+    }
+    return mat;
+  }
 
+  private buildRectMeshes(): void {
     for (const item of this.level.decor) {
-      this.addPlane(item.x, item.y, item.width, item.height, item.z, getMaterial(item.color));
+      const mesh = new THREE.Mesh(this.unitPlaneGeometry, this.getRectMaterial(item.color));
+      applyRectTransform(mesh, item.x, item.y, item.width, item.height, item.z, item.rotation ?? 0);
+      this.decorMeshes.push(mesh);
+      this.scene.add(mesh);
     }
 
     for (const block of this.level.blocks) {
       const color = block.color ?? this.level.defaultBlockColor;
-      this.addPlane(block.x, block.y, block.width, block.height, 0, getMaterial(color));
+      const mesh = new THREE.Mesh(this.unitPlaneGeometry, this.getRectMaterial(color));
+      applyRectTransform(mesh, block.x, block.y, block.width, block.height, 0, block.rotation ?? 0);
+      this.blockMeshes.push(mesh);
+      this.scene.add(mesh);
     }
   }
 
-  private addPlane(
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    z: number,
-    material: THREE.MeshBasicMaterial,
-  ): void {
-    const geometry = new THREE.PlaneGeometry(width, height);
-    this.geometries.push(geometry);
-
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(x + width * 0.5, y + height * 0.5, z);
-    this.scene.add(mesh);
+  private clearRectMeshes(): void {
+    for (const mesh of this.decorMeshes) {
+      this.scene.remove(mesh);
+    }
+    for (const mesh of this.blockMeshes) {
+      this.scene.remove(mesh);
+    }
+    this.decorMeshes.length = 0;
+    this.blockMeshes.length = 0;
   }
 
   private buildHero(): THREE.Group {
@@ -119,8 +171,8 @@ export class LevelScene {
     const fillMesh = new THREE.Mesh(fillGeometry, fillMaterial);
     fillMesh.position.set(0, PLAYER_HEIGHT * 0.5, 0);
 
-    this.geometries.push(outlineGeometry, fillGeometry);
-    this.materials.push(outlineMaterial, fillMaterial);
+    this.heroGeometries.push(outlineGeometry, fillGeometry);
+    this.heroMaterials.push(outlineMaterial, fillMaterial);
 
     group.add(outlineMesh, fillMesh);
     return group;
@@ -131,4 +183,18 @@ export class LevelScene {
     this.heroGroup.position.set(s.x, s.y, HERO_Z);
     this.heroGroup.rotation.z = s.leanAngle;
   }
+}
+
+function applyRectTransform(
+  mesh: THREE.Mesh,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  z: number,
+  rotation: number,
+): void {
+  mesh.position.set(x + width * 0.5, y + height * 0.5, z);
+  mesh.scale.set(width, height, 1);
+  mesh.rotation.z = rotation;
 }

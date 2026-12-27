@@ -12,12 +12,14 @@ export interface BoundsDef {
   maxY: number;
 }
 
-/** Solid rectangular block; (x, y) is the bottom-left corner, y points up. */
+/** Solid rectangular block; (x, y) is the bottom-left corner before rotation, y points up. */
 export interface BlockDef {
   x: number;
   y: number;
   width: number;
   height: number;
+  /** Rotation in radians counter-clockwise around the block center (defaults to 0). */
+  rotation?: number;
   color?: string;
 }
 
@@ -28,6 +30,8 @@ export interface DecorDef {
   width: number;
   height: number;
   z: number;
+  /** Rotation in radians counter-clockwise around the shape center (defaults to 0). */
+  rotation?: number;
   color: string;
 }
 
