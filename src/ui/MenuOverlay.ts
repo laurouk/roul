@@ -30,16 +30,12 @@ export function createMenuOverlay(
   const playingView = document.createElement('div');
   playingView.className = 'screen screen-playing';
 
-  const stubText = document.createElement('p');
-  stubText.className = 'stub-message';
-  stubText.textContent = 'Здесь скоро появится игра';
-
   const backButton = document.createElement('button');
   backButton.type = 'button';
-  backButton.className = 'btn btn-secondary';
+  backButton.className = 'btn btn-back-menu';
   backButton.textContent = 'В меню';
 
-  playingView.append(stubText, backButton);
+  playingView.append(backButton);
 
   root.append(menuView, playingView);
   container.appendChild(root);
