@@ -28,7 +28,7 @@ function bootstrap(): void {
   const height = app.clientHeight || window.innerHeight;
 
   const titleScene = rendererHandle ? new TitleScene(width, height) : null;
-  const initialLevel = loadLevelWithDraft(baseLevel).level;
+  const initialLevel = loadLevelWithDraft(baseLevel);
   const levelScene = rendererHandle ? new LevelScene(initialLevel, width, height) : null;
   const editorOverlay = rendererHandle ? new EditorOverlayCanvas(app, width, height) : null;
 

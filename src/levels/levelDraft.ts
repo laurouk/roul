@@ -17,22 +17,17 @@ export function cloneLevelData(level: LevelData): LevelData {
   };
 }
 
-export function loadLevelWithDraft(baseLevel: LevelData): { level: LevelData; hasDraft: boolean } {
+export function loadLevelWithDraft(baseLevel: LevelData): LevelData {
   try {
     const raw = window.localStorage.getItem(getDraftKey(baseLevel.id));
     if (!raw) {
-      return { level: cloneLevelData(baseLevel), hasDraft: false };
+      return cloneLevelData(baseLevel);
     }
 
     const parsed: unknown = JSON.parse(raw);
-    const validated = validateLevelDraft(parsed, baseLevel);
-    if (!validated) {
-      return { level: cloneLevelData(baseLevel), hasDraft: false };
-    }
-
-    return { level: validated, hasDraft: true };
+    return validateLevelDraft(parsed, baseLevel) ?? cloneLevelData(baseLevel);
   } catch {
-    return { level: cloneLevelData(baseLevel), hasDraft: false };
+    return cloneLevelData(baseLevel);
   }
 }
 

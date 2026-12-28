@@ -44,18 +44,6 @@ export class CameraRig {
     this.camera = new THREE.PerspectiveCamera(this.fov, aspect, 0.1, 120);
   }
 
-  setDistance(distance: number): void {
-    this.playDistance = Math.max(1, distance);
-    this.distance = this.playDistance;
-    this.applyTransform();
-  }
-
-  setFov(fov: number): void {
-    this.fov = Math.max(10, Math.min(110, fov));
-    this.camera.fov = this.fov;
-    this.camera.updateProjectionMatrix();
-  }
-
   resize(width: number, height: number): void {
     this.camera.aspect = Math.max(width, 1) / Math.max(height, 1);
     this.camera.updateProjectionMatrix();

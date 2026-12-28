@@ -36,7 +36,6 @@ export class LevelScene {
   private readonly overhangMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly itemEntries: ItemVisualEntry[] = [];
   private solidRects: Rect2D[] = [];
-  private solidIndexByItem = new Map<number, number>();
 
   private readonly heroGeometries: THREE.BufferGeometry[] = [];
   private readonly heroMaterials: THREE.Material[] = [];
@@ -87,9 +86,8 @@ export class LevelScene {
 
     applyItemTransform(entry, item);
 
-    const solidIdx = this.solidIndexByItem.get(index);
-    if (solidIdx !== undefined) {
-      this.solidRects[solidIdx] = getSolidRect(item);
+    if (isSolidBlock(item)) {
+      this.rebuildSolidRects();
     }
   }
 
@@ -161,12 +159,17 @@ export class LevelScene {
     return mat;
   }
 
-  private buildItems(): void {
+  private rebuildSolidRects(): void {
     this.solidRects = [];
-    this.solidIndexByItem.clear();
+    for (const item of this.level.items) {
+      if (isSolidBlock(item)) {
+        this.solidRects.push(getSolidRect(item));
+      }
+    }
+  }
 
-    for (let i = 0; i < this.level.items.length; i++) {
-      const item = this.level.items[i];
+  private buildItems(): void {
+    for (const item of this.level.items) {
       const color = item.color ?? getDefaultBlockColor(item.z);
 
       const core = new THREE.Mesh(this.unitPlaneGeometry, this.getCoreMaterial(color));
@@ -176,8 +179,6 @@ export class LevelScene {
         // Midground overhang renders in front of hero so feet/sides immerse into it.
         core.renderOrder = 5;
         overhang.renderOrder = 20;
-        this.solidIndexByItem.set(i, this.solidRects.length);
-        this.solidRects.push(getSolidRect(item));
       } else if (item.z < 0) {
         core.renderOrder = 1;
         overhang.renderOrder = 2;
@@ -191,6 +192,8 @@ export class LevelScene {
       this.itemEntries.push(entry);
       this.scene.add(core, overhang);
     }
+
+    this.rebuildSolidRects();
   }
 
   private clearItems(): void {
@@ -199,7 +202,6 @@ export class LevelScene {
     }
     this.itemEntries.length = 0;
     this.solidRects = [];
-    this.solidIndexByItem.clear();
   }
 
   private buildHero(): THREE.Group {

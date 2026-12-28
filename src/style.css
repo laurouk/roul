@@ -92,15 +92,6 @@ body {
     0 0 42px rgba(110, 178, 255, 0.35);
 }
 
-.stub-message {
-  margin: 0;
-  font-size: clamp(1.1rem, 2.8vw, 1.5rem);
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: #e6eeff;
-  text-shadow: 0 2px 18px rgba(11, 15, 25, 0.9);
-}
-
 .btn {
   pointer-events: auto;
   appearance: none;
@@ -136,21 +127,6 @@ body {
   box-shadow:
     0 12px 34px rgba(110, 180, 255, 0.48),
     0 4px 12px rgba(11, 15, 25, 0.65);
-}
-
-.btn-secondary {
-  padding: 11px 28px;
-  font-size: 0.98rem;
-  color: #edf3ff;
-  background: rgba(16, 23, 42, 0.62);
-  border: 1px solid rgba(173, 212, 255, 0.35);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-
-.btn-secondary:hover {
-  background: rgba(28, 39, 68, 0.78);
-  border-color: rgba(173, 212, 255, 0.62);
 }
 
 .screen-playing {
