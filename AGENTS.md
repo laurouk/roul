@@ -19,6 +19,7 @@
 - `src/ui/` — HTML/CSS-интерфейсы поверх 3D-сцены, сенсорное управление (`TouchControls`), 2D-оверлей границ и ручек (`EditorOverlayCanvas`), общие стили (`src/style.css`).
 - `src/assets/` — графика и игровые ассеты (строчная латиница без пробелов).
 - `public/` — статические файлы и иконки PWA.
+- `tools/app-icon/` — слои и готовые наборы иконок под iOS и Android, скрипт пересборки (`build-icons.py`), интерактивный предпросмотр (`preview.html`) и инструкция (`README.md`).
 - `vite.config.ts`, `index.html`, `package.json` — сборка, зависимости и настройки PWA.
 - `.github/workflows/deploy.yml` — автопубликация на GitHub Pages и itch.io.
 
